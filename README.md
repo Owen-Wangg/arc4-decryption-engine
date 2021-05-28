@@ -35,7 +35,7 @@ In the `src` folder, you will need to submit
 In the `sof` folder, you will need to submit
 - a `competition.sof` FPGA image **for the DE1-SoC**.
 
-You will also need to describe the optimizations you implemented in [`SUBMISSION.md`](SUBMISSION.md).
+You will also need to describe the optimizations you implemented (including an estimate of your speed-up with a justification) in [`SUBMISSION.md`](SUBMISSION.md).
 
 For evaluation, we may either use your SOF file directly or re-synthesize from your sources. When running Quartus, we will include all `.sv` and `.v` files in the `src` folder. In the event that you implement your design using a higher-level compiler such as Bluespec, Chisel, Intel HLS, etc., you must include the original sources and build instructions as well as the generated `.sv`/`.v` files.
 
