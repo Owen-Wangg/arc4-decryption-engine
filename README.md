@@ -34,7 +34,7 @@ In the `sof` folder, you will need to submit
 - a `competition.sof` FPGA image **for the DE1-SoC**.
 
 You will also need to describe the optimizations you implemented (including an estimate of your speed-up with a justification) in [`SUBMISSION.md`](SUBMISSION.md).
-In addition, submit screenshots of your:
+In addition, in the `screenshots` folder, submit screenshots of your:
 - synthesys report (showing stats of logic utilization)
 - timing analysis reports (showing clock frequency and slack/critical paths)
 
