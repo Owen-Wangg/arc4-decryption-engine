@@ -10,15 +10,13 @@ module ksa (
     output logic wren
 );
 
-  // your code here
   typedef enum logic [2:0] {
     IDLE = 3'd0,
-    READ_SI = 3'd1,  // Cycle 1: Set addr = i
-    CALC_J = 3'd2,  // Cycle 2: Latch s[i], Calc j_new, Latch j_new
-    READ_SJ = 3'd3,  // Cycle 3: Set addr = j_new
-    WRITE_SJ = 3'd4,  // Cycle 4: Latch s[j_new], Set addr = j_new, Write s[i]
-    WRITE_SI = 3'd5,  // Cycle 5: Set addr = i, Write s[j_new]
-    DONE = 3'd6  // Finished 256 iterations
+    READ_SI = 3'd1, // Cycle 1: Set addr = i
+    READ_SJ = 3'd2, // Cycle 2: s[i] ready. Calc j. Set addr = j. Latch s[i].
+    WRITE_SJ = 3'd3, // Cycle 3: s[j] ready. Write s[i] to j. Latch s[j].
+    WRITE_SI = 3'd4, // Cycle 4: Write s[j] to i. Inc i.
+    DONE = 3'd5 // Finished 256 iterations
   } state_t;
 
   state_t p_state, n_state;
@@ -56,33 +54,22 @@ module ksa (
       s_j_reg <= 8'd0;
     end else begin
       case (p_state)
-        IDLE: begin
-          if (n_state == READ_SI) begin  //on start
-            i_reg <= 8'd0;
-            j_reg <= 8'd0;
-            key_index_reg <= 2'd0;
-          end
-        end
-
-        CALC_J: begin
-          //rddata has s[i] (from READ_SI)
-          s_i_reg <= rddata;
-          j_reg   <= j_reg + rddata + key_byte;  //calc and store j_new
+        READ_SJ: begin
+            //rddata holds s[i]. Calc j immediately.
+            j_reg   <= j_reg + rddata + key_byte; 
+            s_i_reg <= rddata; //Latch s[i] for the swap later
         end
 
         WRITE_SJ: begin
-          //rddata has s[j_new] (from READ_SJ)
-          s_j_reg <= rddata;
+            //rddata holds s[j].
+            s_j_reg <= rddata; //Latch s[j]
         end
 
         WRITE_SI: begin
-          if (n_state == READ_SI) begin  //if we are looping back
-            i_reg <= i_reg + 1'b1;
-
-            //synthesizable mod 3 (% 3 doesn't work)
-            if (key_index_reg == 2'd2) key_index_reg <= 2'd0;
-            else key_index_reg <= key_index_reg + 1'b1;
-          end
+             //update i and key index for next loop
+             i_reg <= i_reg + 1'b1;
+             if (key_index_reg == 2'd2) key_index_reg <= 2'd0;
+             else key_index_reg <= key_index_reg + 1'b1;
         end
         default: ;
       endcase
@@ -105,32 +92,31 @@ module ksa (
         end
       end
 
-      READ_SI: begin  //cycle 1: set addr = i
+      READ_SI: begin
         addr = i_reg;
-        n_state = CALC_J;
-      end
-
-      CALC_J: begin  //cycle 2: s[i] is on rddata, latch it. calc j_new, latch it.
-        //regs are updated in always_ff
         n_state = READ_SJ;
       end
 
-      READ_SJ: begin  //cycle 3: set addr = j_new
-        addr = j_reg;  //j_reg now holds j_new
+      READ_SJ: begin
+        //use s[i] (rddata) to calc j and set addr immediately
+        addr = j_reg + rddata + key_byte; 
         n_state = WRITE_SJ;
       end
 
-      WRITE_SJ: begin  //cycle 4: s[j_new] is on rddata, latch it. write s[i] to s[j_new]
-        addr = j_reg;  // j_reg still holds j_new
+      WRITE_SJ: begin
+        //write s[i] to s[j]
+        addr = j_reg; 
         wren = 1'b1;
-        wrdata = s_i_reg;  // s_i_reg holds s[i]
+        wrdata = s_i_reg;
         n_state = WRITE_SI;
       end
 
-      WRITE_SI: begin  //cycle 5: write s[j_new] to s[i]
-        addr   = i_reg;
-        wren   = 1'b1;
-        wrdata = s_j_reg;  // s_j_reg holds s[j_new]
+      WRITE_SI: begin
+        //write s[j] to s[i]
+        addr = i_reg;
+        wren = 1'b1;
+        wrdata = s_j_reg;
+        
         if (i_reg == 8'd255) begin
           n_state = DONE;
         end else begin
