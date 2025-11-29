@@ -13,7 +13,8 @@ module prga (
     output logic [7:0] pt_addr,
     input logic [7:0] pt_rddata,
     output logic [7:0] pt_wrdata,
-    output logic pt_wren
+    output logic pt_wren,
+    output logic success //new output
 );
 
   typedef enum logic [3:0] {
@@ -38,12 +39,31 @@ module prga (
   logic [7:0] pt_byte;
   assign pt_byte = s_rddata ^ ct_rddata;
 
+  //success reg
+  logic success_reg;
+  assign success = success_reg;
+
   //state logic
   always_ff @(posedge clk) begin
     if (!rst_n) begin
       p_state <= IDLE;
+      success_reg <= 1'b0;
     end else begin
       p_state <= n_state;
+      
+      //only clear success when STARTING a new op (IDLE + en)
+      // Do not clear it just because we are waiting in IDLE.
+      if (p_state == IDLE && en) begin
+        success_reg <= 1'b0;
+      end else if (p_state == WRITE_LEN && ct_rddata == 0) begin
+        success_reg <= 1'b1; //empty message is valid
+      end else if (p_state == WRITE_K) begin
+        if (pt_byte < 8'h20 || pt_byte > 8'h7E) begin
+             success_reg <= 1'b0; //fail: invalid char
+        end else if (k_reg >= len) begin
+             success_reg <= 1'b1; //success: reached end of len
+        end
+      end
     end
   end
 
@@ -107,10 +127,13 @@ module prga (
         pt_addr = 0;
         pt_wren = 1;
         
-        //prefetch s[1] (i=1 initially)
-        s_addr = 8'd1; 
-        
-        n_state = OP_J;
+        if (ct_rddata == 0) begin
+           n_state = DONE; //handle empty string case
+        end else begin
+           //prefetch s[1] (i=1 initially)
+           s_addr = 8'd1; 
+           n_state = OP_J;
+        end
       end
 
       OP_J: begin
@@ -150,9 +173,9 @@ module prga (
 
         //if decrypted char is not printable ASCII (0x20 to 0x7E), then skip
         if (pt_byte < 8'h20 || pt_byte > 8'h7E) begin
-             n_state = DONE;
+             n_state = DONE; //fail immediately
         end else if (k_reg >= len) begin
-             n_state = DONE;
+             n_state = DONE; //success
         end else begin
              //prefetch s[i+1] for next loop
              s_addr  = i_reg + 1'b1; 

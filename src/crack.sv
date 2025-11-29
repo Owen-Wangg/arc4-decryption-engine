@@ -22,10 +22,9 @@ module crack (
   //internal regs
   logic [23:0] current_key_reg, found_key_reg;
   logic valid_flag;
-  logic [7:0] len, index, char;
-
+  
   //wires connecting stuff
-  logic a4_en, a4_rdy, a4_pt_wren;
+  logic a4_en, a4_rdy, a4_pt_wren, a4_success;
   logic [7:0]
       a4_pt_addr,  //addr arc4 wants to write to pt_mem
       a4_pt_wrdata;
@@ -49,20 +48,18 @@ module crack (
       .ct_addr(ct_addr),
       .ct_rddata(ct_rddata),
       .pt_addr(a4_pt_addr),
-      .pt_rddata(8'h00),
+      .pt_rddata(8'h00), //no read needed for fail-fast
       .pt_wrdata(a4_pt_wrdata),
-      .pt_wren(a4_pt_wren)
+      .pt_wren(a4_pt_wren),
+      .success(a4_success) //connected success
   );
 
   // your code here
   typedef enum logic [2:0] {
     IDLE = 3'd0,
     RUN_ARC4 = 3'd1,
-    READ_LEN = 3'd2,
-    READ_CHAR = 3'd3,
-    CHECK = 3'd4,
-    TRY_NEXT = 3'd5,
-    DONE = 3'd6
+    TRY_NEXT = 3'd2,
+    DONE = 3'd3
   } state_t;
 
   state_t p_state, n_state;
@@ -79,51 +76,31 @@ module crack (
   //regster logic
   always_ff @(posedge clk) begin
     if (!rst_n || p_state == IDLE) begin
-      current_key_reg <= key_start_index;
+      current_key_reg <= {19'd0, key_start_index};
       found_key_reg <= 24'd0;
       valid_flag <= 1'b0;
-      len <= 8'd0;
-      index <= 8'd0;
-      char <= 8'd0;
     end else begin
       case (p_state)
         IDLE: begin
           if (n_state == RUN_ARC4) begin
-            current_key_reg <= key_start_index;
+            current_key_reg <= {19'd0, key_start_index};
             valid_flag <= 1'b0;
           end
         end
 
-        READ_LEN: begin
-          len   <= pt_rddata;
-          index <= 8'd1;  //move to first char
-
-          if (pt_rddata == 8'd0) begin  //0 length string
-            valid_flag    <= 1'b1;
-            found_key_reg <= current_key_reg;
-          end
-        end
-
-        READ_CHAR: begin
-          char <= pt_rddata;
-        end
-
-        CHECK: begin
-          if (n_state == READ_CHAR) begin
-            index <= index + 1'b1;  //valid char move to next
-          end
+        //check success immediately
+        RUN_ARC4: begin
+            if (a4_rdy) begin
+                if (a4_success) begin
+                    valid_flag <= 1'b1;
+                    found_key_reg <= current_key_reg;
+                end
+            end
         end
 
         TRY_NEXT: begin
-          if (n_state == DONE) begin  //found key or went through all keys
-            if (char >= 8'h20 && char <= 8'h7E && index >= len) begin  //found vaid key
-              valid_flag <= 1'b1;
-              found_key_reg <= current_key_reg;
-            end else begin  //went through all keys :(
-              valid_flag <= 1'b0;
-            end
-          end else if (n_state == RUN_ARC4) begin  //try next key
-            current_key_reg <= current_key_reg + key_increase;
+          if (n_state == RUN_ARC4) begin  //try next key
+            current_key_reg <= current_key_reg + {19'd0, key_increase};
           end
         end
 
@@ -142,7 +119,7 @@ module crack (
     case (p_state)
       IDLE: begin
         rdy = 1'b1;
-        pt_mem_addr = pt_addr;
+        pt_mem_addr = pt_addr; //external access in IDLE
         if (en) begin
           n_state = RUN_ARC4;
           a4_en   = 1'b1;
@@ -151,39 +128,17 @@ module crack (
 
       RUN_ARC4: begin
         if (a4_rdy) begin
-          pt_mem_addr = 8'd0;  //set addr to read length
-          n_state = READ_LEN;
+          if (a4_success) begin
+              n_state = DONE; //success
+          end else begin
+              n_state = TRY_NEXT; //fail
+          end
         end else n_state = RUN_ARC4;
       end
 
-      READ_LEN: begin
-        if (pt_rddata == 8'd0) begin  //empty string
-          n_state = DONE;
-        end else begin
-          pt_mem_addr = 8'd1;  //set addr for first char
-          n_state = READ_CHAR;
-        end
-      end
-
-      READ_CHAR: begin
-        n_state = CHECK;
-      end
-
-      CHECK: begin
-        if (char < 8'h20 || char > 8'h7E) begin  //invalid char
-          n_state = TRY_NEXT;
-        end else if (index >= len) begin  //last character and valid
-          n_state = TRY_NEXT;
-        end else begin  //valid, check next char
-          pt_mem_addr = index + 1'b1;
-          n_state = READ_CHAR;
-        end
-      end
 
       TRY_NEXT: begin
-        if (char >= 8'h20 && char <= 8'h7E && index >= len) begin  //valid key found
-          n_state = DONE;
-        end else if (current_key_reg == 24'hFFFFFF) begin  //went through all keys :(
+        if (current_key_reg >= 24'hFFFFFF) begin  //went through all keys
           n_state = DONE;
         end else begin  //try next key
           a4_en   = 1'b1;

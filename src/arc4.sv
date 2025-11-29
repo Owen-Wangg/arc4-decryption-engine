@@ -9,7 +9,8 @@ module arc4 (
     output logic [7:0] pt_addr,
     input logic [7:0] pt_rddata,
     output logic [7:0] pt_wrdata,
-    output logic pt_wren
+    output logic pt_wren,
+    output logic success //new success port
 );
 
   // your code here
@@ -130,7 +131,8 @@ module arc4 (
       .pt_addr(pt_addr),
       .pt_rddata(pt_rddata),
       .pt_wrdata(pt_wrdata),
-      .pt_wren(pt_wren)
+      .pt_wren(pt_wren),
+      .success(success) //connected success output
   );
 
 endmodule : arc4
