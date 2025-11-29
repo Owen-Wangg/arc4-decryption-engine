@@ -34,6 +34,10 @@ module prga (
   state_t p_state, n_state;
   logic [7:0] i_reg, j_reg, k_reg, s_i_reg, s_j_reg, len;
 
+  //signal to check validity before writing
+  logic [7:0] pt_byte;
+  assign pt_byte = s_rddata ^ ct_rddata;
+
   //state logic
   always_ff @(posedge clk) begin
     if (!rst_n) begin
@@ -141,10 +145,13 @@ module prga (
       WRITE_K: begin
         //cycle 5: decrypt and write PT
         pt_addr = k_reg;
-        pt_wrdata = s_rddata ^ ct_rddata;
+        pt_wrdata = pt_byte;
         pt_wren = 1'b1;
 
-        if (k_reg >= len) begin
+        //if decrypted char is not printable ASCII (0x20 to 0x7E), then skip
+        if (pt_byte < 8'h20 || pt_byte > 8'h7E) begin
+             n_state = DONE;
+        end else if (k_reg >= len) begin
              n_state = DONE;
         end else begin
              //prefetch s[i+1] for next loop
