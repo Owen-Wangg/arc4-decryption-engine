@@ -1,4 +1,6 @@
-module parallelcrack (
+module parallelcrack #(
+    parameter N_CORES = 24
+)(
     input logic clk,
     input logic rst_n,
     input logic en,
@@ -8,21 +10,30 @@ module parallelcrack (
     output logic [7:0] ct_addr,
     input logic [7:0] ct_rddata
 );
-  // your code here
-  logic [7:0] ct1_addr, ct2_addr;
-  logic [7:0] ct_addr_reg, pt_addr_reg;
-  logic [7:0] ct1_rddata, ct2_rddata, ct_data;
-  logic ct_wren, pt_wren;
-  logic init_rdy, pt_rdy, c1_rdy, c2_rdy;
-  logic [23:0] key1, key2;
-  logic key1_valid, key2_valid;
-  logic [7:0] pt1_addr, pt2_addr;
-  logic [7:0] pt1_rddata, pt2_rddata;
-  logic c_en;
-  logic [7:0] pt_data, pt_rddata;
-  logic [7:0] c1_ct_addr, c2_ct_addr;
 
-  // this memory must have the length-prefixed plaintext if key_valid
+  //FSM Signals
+  logic [7:0] ct_addr_reg, pt_addr_reg;
+  logic [7:0] ct_data; //data being written to all CT mems
+  logic ct_wren;       //write enable for all CT mems
+  logic init_rdy, pt_rdy, c_en;
+  logic [7:0] pt_data; //data being written to global PT mem
+  logic pt_wren;
+  logic [7:0] pt_rddata; //output from global PT mem (unused internal)
+
+  //signals connecting to cores
+  //arrays to handle N connections
+  logic [23:0] core_keys [N_CORES];
+  logic core_valid [N_CORES];
+  logic core_rdy [N_CORES];
+  logic [7:0] core_ct_addr [N_CORES];   //address requested by each core
+  logic [7:0] core_ct_rddata [N_CORES]; //data read by each core
+  logic [7:0] core_pt_rddata [N_CORES]; //plaintext from each core
+
+  //track which core found the key to read its plaintext later
+  integer winner_index;
+  logic winner_found;
+
+  //global pt mem (the one testbench reads)
   pt_mem pt (
       .address(pt_addr_reg),
       .clock(clk),
@@ -31,53 +42,47 @@ module parallelcrack (
       .q(pt_rddata)
   );
 
-  //local ct mems
-  ct_mem ct1 (
-      .address(ct1_addr),
-      .clock(clk),
-      .data(ct_data),
-      .wren(ct_wren),
-      .q(ct1_rddata)
-  );
+  //create N cores and N mems
+  genvar i;
+  generate
+    for (i = 0; i < N_CORES; i++) begin : gen_cores
+      
+      //cocal CT mem for this core
+      //mux logic
+      //during INIT_WRITE: FSM controls address/data (write copy)
+      //during CRACK: core controls address (read)
+      logic [7:0] local_mem_addr;
+      logic local_mem_wren;
+      
+      assign local_mem_addr = (ct_wren) ? ct_addr_reg : core_ct_addr[i];
+      assign local_mem_wren = ct_wren; //FSM drives write enable
 
-  ct_mem ct2 (
-      .address(ct2_addr),
-      .clock(clk),
-      .data(ct_data),
-      .wren(ct_wren),
-      .q(ct2_rddata)
-  );
+      ct_mem ct_inst (
+          .address(local_mem_addr),
+          .clock(clk),
+          .data(ct_data), //broadcast data from FSM
+          .wren(local_mem_wren),
+          .q(core_ct_rddata[i])
+      );
 
-  // for this task only, you may ADD ports to crack
-  crack c1 (
-      .clk(clk),
-      .rst_n(rst_n),
-      .en(c_en),
-      .rdy(c1_rdy),
-      .key(key1),
-      .key_start_index(5'd0),
-      .key_increase(5'd2),
-      .key_valid(key1_valid),
-      .ct_addr(c1_ct_addr),
-      .ct_rddata(ct1_rddata),
-      .pt_addr(pt_addr_reg),
-      .pt_rddata(pt1_rddata)
-  );
-  crack c2 (
-      .clk(clk),
-      .rst_n(rst_n),
-      .en(c_en),
-      .rdy(c2_rdy),
-      .key(key2),
-      .key_start_index(5'd1),
-      .key_increase(5'd2),
-      .key_valid(key2_valid),
-      .ct_addr(c2_ct_addr),
-      .ct_rddata(ct2_rddata),
-      .pt_addr(pt_addr_reg),
-      .pt_rddata(pt2_rddata)
-  );
-  // your code here
+      //crack core
+      crack c_inst (
+          .clk(clk),
+          .rst_n(rst_n),
+          .en(c_en),
+          .rdy(core_rdy[i]),
+          .key(core_keys[i]),
+          //distribute keys
+          .key_start_index(5'(i)), 
+          .key_increase(5'(N_CORES)),
+          .key_valid(core_valid[i]),
+          .ct_addr(core_ct_addr[i]),
+          .ct_rddata(core_ct_rddata[i]),
+          .pt_addr(pt_addr_reg), //FSM controls read address for PT copy
+          .pt_rddata(core_pt_rddata[i])
+      );
+    end
+  endgenerate
 
   typedef enum logic [3:0] {
     IDLE = 4'd0,
@@ -99,12 +104,24 @@ module parallelcrack (
     end
   end
 
+  //next state logic
   always_comb begin : N_STATE
+    //logic to check if all cores are done
+    logic all_cores_done;
+    all_cores_done = 1'b1;
+    for (int k = 0; k < N_CORES; k++) begin
+       if (!core_rdy[k]) all_cores_done = 1'b0;
+    end
+
     unique case (p_state)
       IDLE: n_state = en ? INIT_READ : IDLE;
       INIT_READ: n_state = INIT_WRITE;
       INIT_WRITE: n_state = init_rdy ? CRACK : INIT_READ;
-      CRACK: n_state = ((c1_rdy && c2_rdy) || key1_valid || key2_valid) ? PT_READ : CRACK;
+      CRACK: begin 
+          if (winner_found) n_state = PT_READ; //found key
+          else if (all_cores_done) n_state = IDLE; //failed (all finished, none found)
+          else n_state = CRACK;
+      end
       PT_READ: n_state = PT_WRITE;
       PT_WRITE: n_state = pt_rdy ? DONE : PT_READ;
       DONE: n_state = IDLE;
@@ -112,6 +129,7 @@ module parallelcrack (
     endcase
   end
 
+  //registers and data path
   always_ff @(posedge clk) begin : REGISTERS
     if (!rst_n) begin
       ct_addr_reg <= 0;
@@ -120,11 +138,15 @@ module parallelcrack (
       pt_rdy <= 0;
       key <= 0;
       key_valid <= 0;
+      winner_index <= 0;
+      winner_found <= 0;
     end else begin
       unique case (p_state)
         IDLE: begin
           ct_addr_reg <= 0;
           pt_addr_reg <= 0;
+          winner_found <= 0;
+          key_valid <= 0;
         end
 
         INIT_WRITE: begin
@@ -136,12 +158,14 @@ module parallelcrack (
         end
 
         CRACK: begin
-          if (key1_valid) begin
-            key <= key1;
-            key_valid <= 1;
-          end else if (key2_valid) begin
-            key <= key2;
-            key_valid <= 1;
+          //check all cores to see if anyone found the key
+          for (int k = 0; k < N_CORES; k++) begin
+             if (core_valid[k]) begin
+                 key <= core_keys[k];
+                 key_valid <= 1;
+                 winner_index <= k; //remembering winner
+                 winner_found <= 1;
+             end
           end
         end
 
@@ -155,41 +179,35 @@ module parallelcrack (
     end
   end
 
+  //output logic
   always_comb begin : OUTPUTS
-
     c_en = 0;
     rdy = 0;
-    ct_addr = ct_addr_reg;
-    ct_wren = 0;
+    ct_addr = ct_addr_reg; //address to read global CT (input port)
+    ct_wren = 0;           //controls internal CT mems
     ct_data = 0;
     pt_wren = 0;
     pt_data = 0;
-    ct1_addr = 0;
-    ct2_addr = 0;
+
     unique case (p_state)
       IDLE: begin
         rdy = 1;
       end
 
       INIT_WRITE: begin
-        ct_data  = ct_rddata;
-        ct1_addr = ct_addr_reg;
-        ct2_addr = ct_addr_reg;
+        //read from input, write to ALL internal CT mems
+        ct_data  = ct_rddata; 
         ct_wren  = 1;
-        if (init_rdy) c_en = 1;
+        if (init_rdy) c_en = 1; //start cores on last cycle
       end
 
       CRACK: begin
-        ct1_addr = c1_ct_addr;
-        ct2_addr = c2_ct_addr;
+        //cores are running
       end
 
       PT_WRITE: begin
-        if (c1_rdy) begin
-          pt_data = pt1_rddata;
-        end else if (c2_rdy) begin
-          pt_data = pt2_rddata;
-        end
+        //read from the WINNER's PT mem
+        pt_data = core_pt_rddata[winner_index];
         pt_wren = 1;
       end
 

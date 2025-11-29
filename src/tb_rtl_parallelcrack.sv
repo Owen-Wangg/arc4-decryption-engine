@@ -8,10 +8,11 @@ module tb_rtl_parallelcrack ();
   logic [ 7:0] ct_mem_model[256];
   logic [7:0] ct_addr, ct_rddata;
 
-  // parallelcrack # (
-  //   .N_CRACKS(2)
-  // ) dut (
-  parallelcrack dut (
+  localparam N_CORES = 24;
+
+  parallelcrack # (
+    .N_CORES(N_CORES)
+  ) dut (
       .clk(clk),
       .rst_n(rst_n),
       .en(en),
@@ -33,6 +34,11 @@ module tb_rtl_parallelcrack ();
   end
 
   initial begin
+    // Print the configuration at the very start
+    $display("========================================");
+    $display("Starting Sim with %0d Cores", N_CORES);
+    $display("========================================");
+
     //reset
     rst_n = 0;
     en    = 0;
