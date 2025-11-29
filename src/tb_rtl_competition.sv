@@ -47,7 +47,7 @@ module tb_rtl_competition ();
     $display("Reset Released.");
 
     //ready from crack
-    wait (dut.c.rdy == 1);
+    wait (dut.pc.rdy == 1);
     $display("System Ready.");
 
     $display("Starting Crack (Pressing KEY[0])");

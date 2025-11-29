@@ -42,7 +42,7 @@ module competition (
       .q(ct_rddata)
   );
 
-  parallelcrack dc (
+  parallelcrack pc (
       .clk(CLOCK_50),
       .rst_n(rst_n),
       .en(crack_en),

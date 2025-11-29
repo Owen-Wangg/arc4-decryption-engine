@@ -8,9 +8,10 @@ module tb_rtl_parallelcrack ();
   logic [ 7:0] ct_mem_model[256];
   logic [7:0] ct_addr, ct_rddata;
 
-  parallelcrack # (
-    .N_CRACKS(2)
-  ) dut (
+  // parallelcrack # (
+  //   .N_CRACKS(2)
+  // ) dut (
+  parallelcrack dut (
       .clk(clk),
       .rst_n(rst_n),
       .en(en),
