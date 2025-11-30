@@ -7,8 +7,13 @@ module parallelcrack #(
     output logic rdy,
     output logic [23:0] key,
     output logic key_valid,
+    //ct ports (read-only for crack)
     output logic [7:0] ct_addr,
-    input logic [7:0] ct_rddata
+    input logic [7:0] ct_rddata,
+    //pt ports (write-only for result)
+    output logic [7:0] pt_addr,
+    output logic [7:0] pt_wrdata,
+    output logic pt_wren
 );
 
   //FSM Signals
@@ -17,8 +22,7 @@ module parallelcrack #(
   logic ct_wren;       //write enable for all CT mems
   logic init_rdy, pt_rdy, c_en;
   logic [7:0] pt_data; //data being written to global PT mem
-  logic pt_wren;
-  logic [7:0] pt_rddata; //output from global PT mem (unused internal)
+  logic pt_wren_int;   //internal write enable signal
 
   //signals connecting to cores
   //arrays to handle N connections
@@ -33,14 +37,11 @@ module parallelcrack #(
   integer winner_index;
   logic winner_found;
 
-  //global pt mem (the one testbench reads)
-  pt_mem pt (
-      .address(pt_addr_reg),
-      .clock(clk),
-      .data(pt_data),
-      .wren(pt_wren),
-      .q(pt_rddata)
-  );
+  //global pt mem is now external (in competition.sv)
+  //drive the ports with our internal logic
+  assign pt_addr = pt_addr_reg;
+  assign pt_wrdata = pt_data;
+  assign pt_wren = pt_wren_int;
 
   //create N cores and N mems
   genvar i;
@@ -186,7 +187,7 @@ module parallelcrack #(
     ct_addr = ct_addr_reg; //address to read global CT (input port)
     ct_wren = 0;           //controls internal CT mems
     ct_data = 0;
-    pt_wren = 0;
+    pt_wren_int = 0;
     pt_data = 0;
 
     unique case (p_state)
@@ -208,7 +209,7 @@ module parallelcrack #(
       PT_WRITE: begin
         //read from the WINNER's PT mem
         pt_data = core_pt_rddata[winner_index];
-        pt_wren = 1;
+        pt_wren_int = 1;
       end
 
       default: ;

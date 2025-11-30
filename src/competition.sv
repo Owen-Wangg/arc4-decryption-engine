@@ -11,29 +11,52 @@ module competition (
     output logic [9:0] LEDR
 );
 
-  // your code here
-  typedef enum logic [2:0] {
-    IDLE = 3'd0,
-    RUN  = 3'd1,
-    DONE = 3'd2
+  //state encoding
+  typedef enum logic [3:0] {
+    IDLE = 4'd0,
+    START_CRACK = 4'd7, 
+    RUN  = 4'd1,
+    REPORT_FLAG = 4'd2,
+    REPORT_KEY1 = 4'd3,
+    REPORT_KEY2 = 4'd4,
+    REPORT_KEY3 = 4'd5,
+    DONE = 4'd6
   } state_t;
 
   state_t p_state, n_state;
 
   logic clk, rst_n, en;
-
   logic [7:0] ct_addr, ct_rddata;
+  
+  //pt signals
+  logic [7:0] pt_addr, pt_wrdata;
+  logic pt_wren;
+  
   logic crack_en, crack_rdy, crack_key_valid;
   logic [23:0] crack_key;
 
   assign clk = CLOCK_50;
-
-  //keys are active low
   assign rst_n = KEY[3];
-  assign en = KEY[0];
-  assign LEDR[7:0] = ct_addr;
-  assign LEDR[9] = ct_rddata;
+  assign en = KEY[0]; 
+  
+  //led for debugging
+  assign LEDR[3:0] = p_state;
+  assign LEDR[9:4] = 6'b0;
 
+  //MBOX signals
+  logic [7:0] mbox_addr, mbox_rddata, mbox_wrdata;
+  logic mbox_wren;
+
+  //instance ID: MBOX
+  mbox_mem MBOX (
+      .address(mbox_addr),
+      .clock(CLOCK_50),
+      .data(mbox_wrdata),
+      .wren(mbox_wren),
+      .q(mbox_rddata)
+  );
+
+  //instance ID: CT
   ct_mem ct (
       .address(ct_addr),
       .clock(CLOCK_50),
@@ -42,63 +65,132 @@ module competition (
       .q(ct_rddata)
   );
 
+  //instance ID: PT (result mem)
+  pt_mem PT (
+      .address(pt_addr),
+      .clock(CLOCK_50),
+      .data(pt_wrdata),
+      .wren(pt_wren),
+      .q()
+  );
+
+  //reset Logic
+  logic pc_rst_n;
+  assign pc_rst_n = rst_n & (p_state != IDLE || mbox_rddata == 8'hFF);
+
   parallelcrack pc (
       .clk(CLOCK_50),
-      .rst_n(rst_n),
+      .rst_n(pc_rst_n), 
       .en(crack_en),
       .rdy(crack_rdy),
       .key(crack_key),
       .key_valid(crack_key_valid),
       .ct_addr(ct_addr),
-      .ct_rddata(ct_rddata)
+      .ct_rddata(ct_rddata),
+      .pt_addr(pt_addr),
+      .pt_wrdata(pt_wrdata),
+      .pt_wren(pt_wren)
   );
-
-  always_ff @(posedge clk or negedge rst_n) begin
-    if (!rst_n) begin
-      p_state <= IDLE;
-    end else begin
-      p_state <= n_state;
-    end
-  end
-
-  always_comb begin
-    n_state  = p_state;
-    crack_en = 1'b0;
-
-    case (p_state)
-      IDLE: begin
-        if (crack_rdy && !en) begin
-          crack_en = 1'b1;
-          n_state  = RUN;
-        end
-      end
-
-      RUN: begin
-        if (crack_rdy) begin
-          n_state = DONE;
-        end
-      end
-
-      DONE: begin
-        n_state = DONE;
-      end
-    endcase
-  end
 
   logic [23:0] latched_key;
   logic latched_key_valid;
 
+  //state reg
   always_ff @(posedge clk or negedge rst_n) begin
     if (!rst_n) begin
+      p_state <= IDLE;
       latched_key <= 24'h0;
       latched_key_valid <= 1'b0;
-    end else if (p_state == RUN && crack_rdy) begin
-      //the one cycle where crack_rdy is high from DONE state
-      latched_key <= crack_key;
-      latched_key_valid <= crack_key_valid;
+    end else begin
+      p_state <= n_state;
+
+      //latch key logic
+      if (crack_key_valid) begin
+        latched_key <= crack_key;
+        latched_key_valid <= 1'b1;
+      end else if (n_state == START_CRACK && p_state == IDLE) begin
+        //clear valid flag specifically when starting a NEW run
+        latched_key_valid <= 1'b0; 
+      end
     end
   end
 
+  //next state and output logic
+  always_comb begin
+    n_state  = p_state;
+    crack_en = 1'b0;
+
+    //MBOX defaults
+    mbox_addr = 8'd0;
+    mbox_wren = 1'b0;
+    mbox_wrdata = 8'd0;
+
+    case (p_state)
+      IDLE: begin
+        //poll MBOX[0] for start signal (0xFF)
+        mbox_addr = 8'd0;
+        if (mbox_rddata == 8'hFF) begin
+          n_state  = START_CRACK;
+        end
+      end
+
+      START_CRACK: begin
+        crack_en = 1'b1;
+        //wait for acknowledgment
+        if (crack_rdy == 1'b0) begin
+            n_state = RUN;
+        end
+      end
+
+      RUN: begin
+        //wait for parallelcrack to finish
+        if (crack_rdy) begin
+            if (latched_key_valid || crack_key_valid) begin
+                n_state = REPORT_FLAG;
+            end else begin
+                n_state = IDLE; 
+            end
+        end
+      end
+
+      REPORT_FLAG: begin
+        mbox_addr = 8'd1;
+        mbox_wrdata = 8'hFF;
+        mbox_wren = 1'b1;
+        n_state = REPORT_KEY1;
+      end
+
+      REPORT_KEY1: begin
+        mbox_addr = 8'd2;
+        mbox_wrdata = latched_key[23:16];
+        mbox_wren = 1'b1;
+        n_state = REPORT_KEY2;
+      end
+
+      REPORT_KEY2: begin
+        mbox_addr = 8'd3;
+        mbox_wrdata = latched_key[15:8];
+        mbox_wren = 1'b1;
+        n_state = REPORT_KEY3;
+      end
+
+      REPORT_KEY3: begin
+        mbox_addr = 8'd4;
+        mbox_wrdata = latched_key[7:0];
+        mbox_wren = 1'b1;
+        n_state = DONE;
+      end
+
+      DONE: begin
+        mbox_addr = 8'd0;
+        if (mbox_rddata == 8'd0) begin
+           n_state = IDLE;
+        end
+      end
+    endcase
+  end
+
+  //HEX display logic
   function automatic logic [6:0] seven_seg(input logic [3:0] hex_digit);
     case (hex_digit)
       4'h0: return 7'b1000000;  //0
@@ -121,11 +213,20 @@ module competition (
     endcase
   endfunction
 
-  localparam DASH = 7'b0111111;  //g segment on
+  localparam DASH = 7'b0111111;
   localparam BLANK = 7'b1111111;
 
   always_comb begin
-    if (p_state == RUN) begin
+    //prioritize showing the key if valid
+    if (latched_key_valid) begin
+      //show KEY immediately
+      HEX0 = seven_seg(latched_key[3:0]);
+      HEX1 = seven_seg(latched_key[7:4]);
+      HEX2 = seven_seg(latched_key[11:8]);
+      HEX3 = seven_seg(latched_key[15:12]);
+      HEX4 = seven_seg(latched_key[19:16]);
+      HEX5 = seven_seg(latched_key[23:20]);
+    end else if (p_state == RUN || p_state == START_CRACK) begin
       //blank while runnig
       HEX0 = BLANK;
       HEX1 = BLANK;
@@ -134,24 +235,13 @@ module competition (
       HEX4 = BLANK;
       HEX5 = BLANK;
     end else begin
-      //in IDLE or DONE
-      if (!latched_key_valid) begin
-        //show "------" on failure
-        HEX0 = DASH;
-        HEX1 = DASH;
-        HEX2 = DASH;
-        HEX3 = DASH;
-        HEX4 = DASH;
-        HEX5 = DASH;
-      end else begin
-        //show 6-digit key on success
-        HEX0 = seven_seg(latched_key[3:0]);
-        HEX1 = seven_seg(latched_key[7:4]);
-        HEX2 = seven_seg(latched_key[11:8]);
-        HEX3 = seven_seg(latched_key[15:12]);
-        HEX4 = seven_seg(latched_key[19:16]);
-        HEX5 = seven_seg(latched_key[23:20]);
-      end
+      //idle or done (failed) -> show dashes
+      HEX0 = DASH;
+      HEX1 = DASH;
+      HEX2 = DASH;
+      HEX3 = DASH;
+      HEX4 = DASH;
+      HEX5 = DASH;
     end
   end
 
