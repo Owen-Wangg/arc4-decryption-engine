@@ -26,16 +26,16 @@ My strategy focused on throwing more hardware at the problem and making each har
 
 - **Original Crack Time** (Lab 3 Task 5): ~35 seconds
 
-- **Improved Crack Time** (Bonus): ~2.5 seconds
+- **Improved Crack Time** (Bonus): ~2.0 seconds
 
 ## Speed-up Estimate
 
-Estimated Speed-up: ~14x
+Estimated Speed-up: ~17.5x
 
 ### Justification:
 
 - **Baseline**: My original doublecrack implementation took around 35 seconds to find the key for the demo.
 
-- **Optimized**: My new 24-core design finds the same key in 2.5 seconds.
+- **Optimized**: My new 24-core design finds the same key in 2.0 seconds.
 
-- **Calculation**: 35 seconds / 2.5 seconds = 14x speedup. This is achieved by combining the massive parallelism (24x hardware) with the efficiency gains from the optimized state machines and early-exit ASCII checks.
+- **Calculation**: 35 seconds / 2.0 seconds = 17.5x speedup. This is achieved by combining the massive parallelism (24x hardware) with the efficiency gains from the optimized state machines and early-exit ASCII checks.
