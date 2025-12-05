@@ -22,6 +22,10 @@ module crack (
   //internal regs
   logic [23:0] current_key_reg, found_key_reg;
   logic valid_flag;
+
+  //next key in this core's stride, one bit wider so running past 0xFFFFFF is detectable
+  logic [24:0] next_key;
+  assign next_key = {1'b0, current_key_reg} + {20'd0, key_increase};
   
   //wires connecting stuff
   logic a4_en, a4_rdy, a4_pt_wren, a4_success;
@@ -138,7 +142,7 @@ module crack (
 
 
       TRY_NEXT: begin
-        if (current_key_reg >= 24'hFFFFFF) begin  //went through all keys
+        if (next_key[24]) begin  //next key would pass 0xFFFFFF: slice exhausted
           n_state = DONE;
         end else begin  //try next key
           a4_en   = 1'b1;
